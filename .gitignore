@@ -30,3 +30,7 @@ yarn-error.log*
 .open-next
 .wrangler
 cloudflare-env.d.ts
+
+# Payload
+.env
+/media

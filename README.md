@@ -1,6 +1,6 @@
 # r-vis.io
 
-Portfolio site for **r—vis**: a Next.js app that loads project and homepage content from [Sanity](https://www.sanity.io/), with smooth scrolling (Lenis), page transitions (Motion), and deployment-oriented extras (sitemap generation, Vercel Speed Insights).
+Portfolio site for **r—vis**: a Next.js app with [Payload CMS](https://payloadcms.com/) built in. The site, the admin panel (`/admin`) and the content API (`/api`) run as one app, with Postgres for data and a local `media/` folder for uploads. It's self-hosted with Docker Compose.
 
 **Live site:** [https://r-vis.io](https://r-vis.io)
 
@@ -9,91 +9,115 @@ Portfolio site for **r—vis**: a Next.js app that loads project and homepage co
 | Area | Choice |
 |------|--------|
 | Framework | Next.js 15 (App Router) |
-| UI | React 19 |
-| Styling | CSS (global stylesheets) |
-| CMS | Sanity (`@sanity/client`) — server-side fetch for project pages, client-side elsewhere |
-| Motion | Motion (Framer Motion successor), Lenis smooth scroll |
-| Other | React Hook Form, react-youtube |
+| UI | React 19, global CSS, Motion, Lenis |
+| CMS | Payload 3 (`/admin`), Postgres adapter, local media storage |
+| Hosting | Docker Compose on a VPS (app + Postgres), reverse proxy for TLS |
 
 ## Repository layout
 
 ```
-├── public/              # Static assets; sitemap.xml generated on build
+├── Dockerfile               # Multi-stage build → Next standalone server
+├── docker-compose.yml       # Production: app + postgres (+ `cli` tools profile)
+├── docker-compose.dev.yml   # Local dev: postgres only
+├── media/                   # Uploaded files (gitignored; a Docker volume in prod)
 ├── scripts/
-│   └── generate-sitemap.js   # Builds sitemap from Sanity project slugs
-├── rvis/                # Sanity Studio (separate package.json)
-│   ├── schemaTypes/     # Content models (projects, homepage items, etc.)
-│   └── sanity.config.ts
+│   └── import-from-sanity.ts  # One-off Sanity → Payload content import
 └── src/
-    ├── app/             # Next.js App Router pages
-    │   ├── layout.js    # Root layout (metadata, Lenis, analytics)
-    │   ├── template.js  # Page transition animation wrapper
-    │   ├── page.js      # Home
-    │   ├── about/
-    │   ├── contact/
-    │   ├── projects/[slug]/  # Server-side Sanity fetch + client detail view
-    │   ├── test/
-    │   └── not-found.js
+    ├── payload.config.ts    # Payload config (collections, db, media sizes)
+    ├── payload-types.ts     # Generated: `npm run generate:types`
+    ├── collections/         # Users, Media, Projects
+    ├── globals/Homepage.ts  # Homepage hero + grid items
+    ├── migrations/          # Postgres schema migrations (run automatically in prod)
+    ├── lib/payload.ts       # Data helpers used by the pages
+    ├── app/
+    │   ├── (frontend)/      # The public site (home, about, contact, projects, sitemap)
+    │   └── (payload)/       # Payload admin + API routes (generated, don't edit)
     ├── components/
-    ├── sanity/client.js # Sanity client (project id + dataset)
     └── styles/
 ```
 
-## Prerequisites
+## Local development
 
-- **Node.js** (LTS recommended) and **npm**
-
-## Frontend (this folder)
-
-Install dependencies and start the dev server:
+Requires Node 22+ and Docker.
 
 ```bash
+cp .env.example .env   # then set PAYLOAD_SECRET, and uncomment the local DATABASE_URI / NEXT_PUBLIC_SERVER_URL lines
+docker compose -f docker-compose.dev.yml up -d
 npm install
 npm run dev
 ```
 
-The app runs at [http://localhost:3000](http://localhost:3000).
+- Site: http://localhost:3000
+- Admin: http://localhost:3000/admin (the first visit asks you to create an admin user)
+
+In dev, Payload pushes schema changes straight to the database.
+
+### Changing the schema
+
+Edit `src/collections/*` or `src/globals/*`, then:
+
+```bash
+npm run generate:types
+npx payload migrate:create <name>
+```
+
+Commit the new file in `src/migrations/`. Production runs pending migrations automatically when the app starts.
 
 ### Scripts
 
 | Command | Description |
 |---------|-------------|
-| `npm run dev` | Development server with hot reload |
-| `npm run build` | Production build, then generates `public/sitemap.xml` |
-| `npm start` | Serve the production build |
-| `npm run lint` | Run Next.js ESLint checks |
-| `npm run generate-sitemap` | Write `public/sitemap.xml` from Sanity project URLs |
+| `npm run dev` | Dev server |
+| `npm run build` / `npm start` | Production build / serve (no database needed at build time) |
+| `npm run generate:types` | Regenerate `src/payload-types.ts` |
+| `npm run generate:importmap` | Regenerate the admin import map (after adding custom admin components) |
+| `npm run payload -- <cmd>` | Payload CLI (`migrate`, `migrate:status`, …) |
+| `npm run import:sanity` | Import all content from the old Sanity dataset (safe to rerun) |
 
-The sitemap script assumes the production base URL `https://r-vis.io`. Adjust `baseUrl` in `scripts/generate-sitemap.js` if you deploy elsewhere.
+## Deploying to a VPS
 
-### Sanity connection
+1. Install Docker and the Compose plugin on the server and clone the repo.
+2. Create `.env` from `.env.example`. Set a strong `PAYLOAD_SECRET` and `POSTGRES_PASSWORD`, and set `NEXT_PUBLIC_SERVER_URL=https://r-vis.io`.
+3. Start the stack:
 
-The Sanity client is configured in `src/sanity/client.js` (project ID, dataset, API version). The dataset uses **public** read access for anonymous fetches — no API token is needed in the frontend.
+   ```bash
+   docker compose up -d --build
+   ```
 
-Project detail pages (`/projects/[slug]`) are **server-rendered**: the page component fetches from Sanity on the server and passes data to a client component, giving you SEO-friendly HTML without exposing queries in the browser.
+   Migrations run on startup. The app container exposes port 3000 but publishes no host port: on Dokploy, add the domain in the service's Domains tab (service `app`, port `3000`).
+4. Without Dokploy, publish the port (`ports: ["127.0.0.1:3000:3000"]` on `app`) and put a reverse proxy in front for TLS. For example, with Caddy on the host:
 
-## Content studio (`rvis/`)
+   ```
+   r-vis.io {
+     encode zstd gzip
+     reverse_proxy 127.0.0.1:3000
+   }
+   ```
 
-The Sanity Studio lives in `rvis/` as its own package. To run it locally:
+   If uploads of large videos fail, raise the proxy's request body limit.
+5. Open `https://r-vis.io/admin` and create the first admin user.
+6. Import the content from Sanity. This is a one-time step, and rerunning it updates instead of duplicating:
+
+   ```bash
+   docker compose --profile tools run --rm cli npm run import:sanity
+   ```
+
+### Updating
 
 ```bash
-cd rvis
-npm install
-npm run dev
+git pull && docker compose up -d --build
 ```
 
-Typical Studio commands (see `rvis/package.json`):
+### Backups
 
-- `npm run dev` — local Sanity Studio
-- `npm run build` — build the studio
-- `npm run deploy` — deploy the studio (Sanity hosting)
+Back up two things: the database and the media volume.
 
-Schema definitions are under `rvis/schemaTypes/`.
+```bash
+docker compose exec -T postgres pg_dump -U rvis rvis | gzip > rvis-$(date +%F).sql.gz
+docker run --rm -v r-visio_media:/media -v "$PWD":/backup alpine tar czf /backup/media-$(date +%F).tgz -C /media .
+```
 
-## Deployment notes
-
-- **Build:** `npm run build` produces the `.next` bundle and refreshes `public/sitemap.xml` for SEO.
-- **Vercel:** `@vercel/speed-insights` is wired in the root layout for production analytics. Deploy as a standard Next.js project on Vercel with zero extra config.
+(Run `docker volume ls` to check the volume name. It is prefixed with the Compose project name, which is the folder name by default.)
 
 ## License
 

@@ -1,0 +1,14 @@
+.git
+.next
+node_modules
+media
+rvis
+.env
+.env.*
+!.env.example
+.DS_Store
+.open-next
+.wrangler
+Dockerfile
+docker-compose*.yml
+README.md

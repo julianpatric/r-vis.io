@@ -1,0 +1,62 @@
+# Production stack: Next.js + Payload app, Postgres, persistent media.
+# Deployed with Dokploy (Compose service); its Traefik routes the domain to app:3000.
+x-database-uri: &database-uri postgres://${POSTGRES_USER:-rvis}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rvis}
+
+services:
+  app:
+    build:
+      context: .
+      target: runner
+      args:
+        NEXT_PUBLIC_SERVER_URL: ${NEXT_PUBLIC_SERVER_URL:-https://r-vis.io}
+        NEXT_PUBLIC_CLARITY_PROJECT_ID: ${NEXT_PUBLIC_CLARITY_PROJECT_ID:-}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URI: *database-uri
+    # Reached through the reverse proxy (Dokploy's Traefik); no host port published.
+    # Running without Dokploy? Use `ports: ["127.0.0.1:3000:3000"]` and proxy to it.
+    expose:
+      - "3000"
+    volumes:
+      - media:/app/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rvis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-rvis}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-off Payload CLI tasks (full source + dev tooling), e.g.:
+  #   docker compose run --rm cli npm run import:sanity
+  #   docker compose run --rm cli npx payload migrate:status
+  cli:
+    profiles: ["tools"]
+    build:
+      context: .
+      target: builder
+    env_file: .env
+    environment:
+      DATABASE_URI: *database-uri
+      NODE_ENV: production
+    volumes:
+      - media:/app/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  media:

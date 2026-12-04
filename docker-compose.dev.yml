@@ -1,0 +1,16 @@
+# Local development: only Postgres. Run the app with `npm run dev`.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rvis
+      POSTGRES_PASSWORD: rvis-dev
+      POSTGRES_DB: rvis
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata-dev:/var/lib/postgresql/data
+
+volumes:
+  pgdata-dev:

@@ -33,4 +33,4 @@ cloudflare-env.d.ts
 
 # Payload
 .env
-/media
+media/

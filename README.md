@@ -1,39 +1,53 @@
 # r-vis.io
 
-Portfolio site for **r—vis**: a Next.js app with [Payload CMS](https://payloadcms.com/) built in. The site, the admin panel (`/admin`) and the content API (`/api`) run as one app, with Postgres for data and a local `media/` folder for uploads. It's self-hosted with Docker Compose.
+Portfolio site for **r—vis**. This is a monorepo with two Next.js apps:
+
+| App | Domain | What it is |
+|-----|--------|------------|
+| `apps/web` | r-vis.io | The public site. Reads content from the CMS's REST API. |
+| `apps/cms` | cms.r-vis.io | [Payload CMS](https://payloadcms.com/): admin (`/admin`), REST API (`/api`), media uploads, Postgres. |
+
+Both are self-hosted with Docker Compose on Dokploy.
 
 **Live site:** [https://r-vis.io](https://r-vis.io)
 
-## Tech stack
+## How the pieces fit
 
-| Area | Choice |
-|------|--------|
-| Framework | Next.js 15 (App Router) |
-| UI | React 19, global CSS, Motion, Lenis |
-| CMS | Payload 3 (`/admin`), Postgres adapter, local media storage |
-| Hosting | Docker Compose on a VPS (app + Postgres), reverse proxy for TLS |
+```
+browser ──▶ r-vis.io (web) ──REST──▶ cms.r-vis.io (cms) ──▶ postgres
+   │                                     │
+   └──── images/video ──────────────────▶┘ (media volume)
+
+editor saves in /admin ──▶ cms hook POSTs web /api/revalidate ──▶ web refreshes cached content
+```
+
+- **Caching:** the site caches every CMS response under the `cms` tag. When content changes, the CMS's `afterChange`/`afterDelete` hooks (`apps/cms/src/hooks/revalidateWeb.ts`) call the site's `/api/revalidate` with a shared `REVALIDATE_SECRET`, so edits show up immediately. Cached data also expires after an hour as a fallback.
+- **Media:** images and video are served by the CMS (`https://cms.r-vis.io/api/media/file/...`). Every upload also gets a 1500px (`card`) and a 2500px (`hero`) resized copy.
+- **Server-to-server requests:** inside Docker, the site's server code reaches the CMS directly at `http://cms:3000` (`CMS_INTERNAL_URL`).
 
 ## Repository layout
 
 ```
-├── Dockerfile               # Multi-stage build → Next standalone server
-├── docker-compose.yml       # Production: app + postgres (+ `cli` tools profile)
+├── Dockerfile               # Targets: web, cms, cms-cli
+├── docker-compose.yml       # Production: web, cms, postgres (+ `cli` tools profile)
 ├── docker-compose.dev.yml   # Local dev: postgres only
-├── media/                   # Uploaded files (gitignored; a Docker volume in prod)
-├── scripts/
-│   └── import-from-sanity.ts  # One-off Sanity → Payload content import
-└── src/
-    ├── payload.config.ts    # Payload config (collections, db, media sizes)
-    ├── payload-types.ts     # Generated: `npm run generate:types`
-    ├── collections/         # Users, Media, Projects
-    ├── globals/Homepage.ts  # Homepage hero + grid items
-    ├── migrations/          # Postgres schema migrations (run automatically in prod)
-    ├── lib/payload.ts       # Data helpers used by the pages
-    ├── app/
-    │   ├── (frontend)/      # The public site (home, about, contact, projects, sitemap)
-    │   └── (payload)/       # Payload admin + API routes (generated, don't edit)
-    ├── components/
-    └── styles/
+├── apps/
+│   ├── web/
+│   │   ├── public/
+│   │   └── src/
+│   │       ├── app/         # Pages, sitemap.xml, /api/revalidate
+│   │       ├── lib/cms.js   # REST client for the CMS
+│   │       ├── components/  styles/  assets/
+│   └── cms/
+│       ├── scripts/import-from-sanity.ts
+│       ├── media/           # Local dev uploads (gitignored)
+│       └── src/
+│           ├── payload.config.ts
+│           ├── collections/ # Users, Media, Projects
+│           ├── globals/     # Homepage
+│           ├── hooks/       # Site revalidation
+│           ├── migrations/  # Postgres migrations (run automatically in prod)
+│           └── app/(payload)/  # Admin + API routes (generated)
 ```
 
 ## Local development
@@ -41,83 +55,71 @@ Portfolio site for **r—vis**: a Next.js app with [Payload CMS](https://payload
 Requires Node 22+ and Docker.
 
 ```bash
-cp .env.example .env   # then set PAYLOAD_SECRET, and uncomment the local DATABASE_URI / NEXT_PUBLIC_SERVER_URL lines
-docker compose -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.dev.yml up -d   # Postgres on localhost:5432
+cp apps/cms/.env.example apps/cms/.env           # set PAYLOAD_SECRET and REVALIDATE_SECRET
+cp apps/web/.env.example apps/web/.env.local     # same REVALIDATE_SECRET as the CMS
 npm install
-npm run dev
+npm run dev                                      # web on :3000, cms on :3001
 ```
 
 - Site: http://localhost:3000
-- Admin: http://localhost:3000/admin (the first visit asks you to create an admin user)
-
-In dev, Payload pushes schema changes straight to the database.
+- Admin: http://localhost:3001/admin (the first visit asks you to create an admin user)
+- Empty database? Run `npm run import:sanity -w apps/cms` to pull in the content from Sanity.
 
 ### Changing the schema
 
-Edit `src/collections/*` or `src/globals/*`, then:
+Edit `apps/cms/src/collections/*` or `apps/cms/src/globals/*`, then:
 
 ```bash
-npm run generate:types
-npx payload migrate:create <name>
+npm run generate:types -w apps/cms
+npm run payload -w apps/cms -- migrate:create <name>
 ```
 
-Commit the new file in `src/migrations/`. Production runs pending migrations automatically when the app starts.
+Commit the new file in `apps/cms/src/migrations/`. The CMS runs pending migrations automatically when it starts in production. If you change the shape of the data, update `apps/web/src/lib/cms.js` to match.
 
 ### Scripts
 
 | Command | Description |
 |---------|-------------|
-| `npm run dev` | Dev server |
-| `npm run build` / `npm start` | Production build / serve (no database needed at build time) |
-| `npm run generate:types` | Regenerate `src/payload-types.ts` |
-| `npm run generate:importmap` | Regenerate the admin import map (after adding custom admin components) |
-| `npm run payload -- <cmd>` | Payload CLI (`migrate`, `migrate:status`, …) |
-| `npm run import:sanity` | Import all content from the old Sanity dataset (safe to rerun) |
+| `npm run dev` | Both apps (`dev:web` / `dev:cms` for one) |
+| `npm run build` | Build both apps; no database or CMS needed at build time |
+| `npm run generate:types -w apps/cms` | Regenerate `payload-types.ts` |
+| `npm run payload -w apps/cms -- <cmd>` | Payload CLI (`migrate`, `migrate:status`, …) |
+| `npm run import:sanity -w apps/cms` | Import content from the old Sanity dataset (safe to rerun) |
 
-## Deploying to a VPS
+## Deploying with Dokploy
 
-1. Install Docker and the Compose plugin on the server and clone the repo.
-2. Create `.env` from `.env.example`. Set a strong `PAYLOAD_SECRET` and `POSTGRES_PASSWORD`, and set `NEXT_PUBLIC_SERVER_URL=https://r-vis.io`.
-3. Start the stack:
+1. **Create a Compose service** that points at this repo (branch `main`, compose path `./docker-compose.yml`).
+2. **Environment tab:** fill in the values from `.env.example`. Compose reads them directly.
+   ```
+   PAYLOAD_SECRET=<openssl rand -hex 32>
+   REVALIDATE_SECRET=<openssl rand -hex 32>
+   CMS_URL=https://cms.r-vis.io
+   NEXT_PUBLIC_CLARITY_PROJECT_ID=...
+   POSTGRES_USER=rvis
+   POSTGRES_PASSWORD=<strong password>
+   POSTGRES_DB=rvis
+   ```
+3. **Domains tab:** add two domains, both with HTTPS:
+   - `r-vis.io` → service `web`, port `3000`
+   - `cms.r-vis.io` → service `cms`, port `3000`
 
+   Point both DNS records at the VPS. If the service list is empty, click refresh in the dialog or deploy once first.
+4. **Deploy**, then open `https://cms.r-vis.io/admin` and create the first admin user.
+5. **Import from Sanity** (one-time; rerunning updates instead of duplicating). On the server, in the folder where Dokploy cloned the repo (usually `/etc/dokploy/compose/<app-name>/code`):
    ```bash
-   docker compose up -d --build
+   docker compose -p <app-name> --profile tools run --build --rm cli npm run import:sanity
    ```
-
-   Migrations run on startup. The app container exposes port 3000 but publishes no host port: on Dokploy, add the domain in the service's Domains tab (service `app`, port `3000`).
-4. Without Dokploy, publish the port (`ports: ["127.0.0.1:3000:3000"]` on `app`) and put a reverse proxy in front for TLS. For example, with Caddy on the host:
-
-   ```
-   r-vis.io {
-     encode zstd gzip
-     reverse_proxy 127.0.0.1:3000
-   }
-   ```
-
-   If uploads of large videos fail, raise the proxy's request body limit.
-5. Open `https://r-vis.io/admin` and create the first admin user.
-6. Import the content from Sanity. This is a one-time step, and rerunning it updates instead of duplicating:
-
-   ```bash
-   docker compose --profile tools run --rm cli npm run import:sanity
-   ```
-
-### Updating
-
-```bash
-git pull && docker compose up -d --build
-```
+   Always pass `--build`. Without it, Compose can reuse an old `cli` image from an earlier deploy.
 
 ### Backups
 
-Back up two things: the database and the media volume.
+Back up two volumes: `<app-name>_pgdata` (the database) and `<app-name>_media` (uploads). You can use Dokploy's volume backups, or run:
 
 ```bash
-docker compose exec -T postgres pg_dump -U rvis rvis | gzip > rvis-$(date +%F).sql.gz
-docker run --rm -v r-visio_media:/media -v "$PWD":/backup alpine tar czf /backup/media-$(date +%F).tgz -C /media .
+docker compose -p <app-name> exec -T postgres pg_dump -U rvis rvis | gzip > rvis-$(date +%F).sql.gz
+docker run --rm -v <app-name>_media:/media -v "$PWD":/backup alpine tar czf /backup/media-$(date +%F).tgz -C /media .
 ```
-
-(Run `docker volume ls` to check the volume name. It is prefixed with the Compose project name, which is the folder name by default.)
 
 ## License
 

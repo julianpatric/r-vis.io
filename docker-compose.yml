@@ -1,25 +1,45 @@
-# Production stack: Next.js + Payload app, Postgres, persistent media.
-# Deployed with Dokploy (Compose service); its Traefik routes the domain to app:3000.
-x-database-uri: &database-uri postgres://${POSTGRES_USER:-rvis}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rvis}
+# Production stack, deployed with Dokploy (Compose service). In Dokploy's Domains tab:
+#   r-vis.io      → service `web`, port 3000
+#   cms.r-vis.io  → service `cms`, port 3000
+# Without Dokploy, publish the ports (e.g. 127.0.0.1:3000 and :3001) and put a
+# reverse proxy in front.
+x-database-uri: &database-uri postgres://${POSTGRES_USER:-rvis}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rvis}
+x-cms-env: &cms-env
+  DATABASE_URI: *database-uri
+  PAYLOAD_SECRET: ${PAYLOAD_SECRET:?set PAYLOAD_SECRET}
+  CMS_URL: ${CMS_URL:-https://cms.r-vis.io}
+  REVALIDATE_SECRET: ${REVALIDATE_SECRET:?set REVALIDATE_SECRET}
+  WEB_REVALIDATE_URL: http://web:3000/api/revalidate
+  MEDIA_DIR: /data/media
 
 services:
-  app:
+  web:
     build:
       context: .
-      target: runner
+      target: web
       args:
-        NEXT_PUBLIC_SERVER_URL: ${NEXT_PUBLIC_SERVER_URL:-https://r-vis.io}
         NEXT_PUBLIC_CLARITY_PROJECT_ID: ${NEXT_PUBLIC_CLARITY_PROJECT_ID:-}
     restart: unless-stopped
-    env_file: .env
     environment:
-      DATABASE_URI: *database-uri
-    # Reached through the reverse proxy (Dokploy's Traefik); no host port published.
-    # Running without Dokploy? Use `ports: ["127.0.0.1:3000:3000"]` and proxy to it.
+      CMS_URL: ${CMS_URL:-https://cms.r-vis.io}
+      # Server-side requests go straight to the CMS over the Docker network.
+      CMS_INTERNAL_URL: http://cms:3000
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:?set REVALIDATE_SECRET}
+    expose:
+      - "3000"
+    depends_on:
+      - cms
+
+  cms:
+    build:
+      context: .
+      target: cms
+    restart: unless-stopped
+    environment: *cms-env
     expose:
       - "3000"
     volumes:
-      - media:/app/media
+      - media:/data/media
     depends_on:
       postgres:
         condition: service_healthy
@@ -29,7 +49,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-rvis}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-rvis}
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -39,20 +59,20 @@ services:
       timeout: 5s
       retries: 10
 
-  # One-off Payload CLI tasks (full source + dev tooling), e.g.:
-  #   docker compose run --rm cli npm run import:sanity
-  #   docker compose run --rm cli npx payload migrate:status
+  # One-off Payload CLI tasks (not started by `up`). Always pass --build so it runs
+  # the current code, not an image left over from an earlier deploy:
+  #   docker compose --profile tools run --build --rm cli npm run import:sanity
+  #   docker compose --profile tools run --build --rm cli npm run payload -- migrate:status
   cli:
     profiles: ["tools"]
     build:
       context: .
-      target: builder
-    env_file: .env
+      target: cms-cli
     environment:
-      DATABASE_URI: *database-uri
+      <<: *cms-env
       NODE_ENV: production
     volumes:
-      - media:/app/media
+      - media:/data/media
     depends_on:
       postgres:
         condition: service_healthy

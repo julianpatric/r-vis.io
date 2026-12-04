@@ -1,38 +1,17 @@
 {
   "name": "r-vis.io",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "dependencies": {
-    "@microsoft/clarity": "^1.0.2",
-    "@payloadcms/db-postgres": "3.94.2",
-    "@payloadcms/next": "3.94.2",
-    "@payloadcms/richtext-lexical": "3.94.2",
-    "graphql": "^16.15.0",
-    "lenis": "^1.1.22",
-    "motion": "^12.4.9",
-    "next": "~15.4.11",
-    "payload": "3.94.2",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "react-hook-form": "^7.54.2",
-    "react-youtube": "^10.1.0",
-    "sharp": "0.34.5"
-  },
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint",
-    "payload": "payload",
-    "generate:types": "payload generate:types",
-    "generate:importmap": "payload generate:importmap",
-    "import:sanity": "payload run scripts/import-from-sanity.ts"
+    "dev": "concurrently -k -n cms,web -c magenta,cyan \"npm run dev -w apps/cms\" \"npm run dev -w apps/web\"",
+    "dev:cms": "npm run dev -w apps/cms",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/cms && npm run build -w apps/web"
   },
   "devDependencies": {
-    "@sanity/client": "^6.29.1",
-    "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
-    "typescript": "^5.8.0"
-  },
-  "type": "module"
+    "concurrently": "^10.1.0"
+  }
 }

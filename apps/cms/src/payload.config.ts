@@ -10,6 +10,7 @@ import { Media } from './collections/Media'
 import { Projects } from './collections/Projects'
 import { Homepage } from './globals/Homepage'
 import { migrations } from './migrations'
+import { googleLoginEnabled } from './auth/google'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -21,6 +22,15 @@ export default buildConfig({
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
     meta: { titleSuffix: ' | r—vis' },
+    components: {
+      // The button only shows once GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
+      beforeLogin: [
+        {
+          path: '/components/GoogleLoginButton',
+          clientProps: { enabled: googleLoginEnabled() },
+        },
+      ],
+    },
   },
   collections: [Users, Media, Projects],
   globals: [Homepage],

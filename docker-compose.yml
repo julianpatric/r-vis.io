@@ -11,6 +11,9 @@ x-cms-env: &cms-env
   REVALIDATE_SECRET: ${REVALIDATE_SECRET:?set REVALIDATE_SECRET}
   WEB_REVALIDATE_URL: http://web:3000/api/revalidate
   MEDIA_DIR: /data/media
+  # Optional: leave unset to hide "Sign in with Google".
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
 
 services:
   web:

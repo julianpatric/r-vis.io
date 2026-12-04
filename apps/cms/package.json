@@ -21,7 +21,7 @@
     "payload": "3.94.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "sharp": "0.34.5"
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@sanity/client": "^6.29.1",

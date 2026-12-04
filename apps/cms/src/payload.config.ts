@@ -1,6 +1,6 @@
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { buildConfig } from 'payload'
+import { buildConfig, type SharpDependency } from 'payload'
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import sharp from 'sharp'
@@ -44,5 +44,6 @@ export default buildConfig({
     // Schema changes go through migrations (src/migrations) instead of dev push in production.
     prodMigrations: migrations,
   }),
-  sharp,
+  // sharp 0.35 added an options-only overload that Payload's (0.34-based) type doesn't model; runtime calls are unchanged.
+  sharp: sharp as unknown as SharpDependency,
 })
